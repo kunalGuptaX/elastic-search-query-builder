@@ -12,6 +12,16 @@ import {
 } from "./filterTransformer";
 import { deepMergeObjects, getQueryFields } from "./utils";
 
+export type QueryExtensions = {
+  query?: (query: SearchRequest["query"]) => SearchRequest["query"];
+  aggs?: (aggs: SearchRequest["aggs"]) => SearchRequest["aggs"];
+  postFilter?: (postFilter: SearchRequest["post_filter"]) => SearchRequest["post_filter"];
+  highlight?: (highlight: SearchRequest["highlight"]) => SearchRequest["highlight"];
+  sort?: (sort: SearchRequest["sort"]) => SearchRequest["sort"];
+  source?: (source: SearchRequest["_source"]) => SearchRequest["_source"];
+  request?: (request: SearchRequest) => SearchRequest;
+};
+
 export class QueryBuilder {
   protected query: SearchRequest = {
     size: 0,
@@ -22,11 +32,13 @@ export class QueryBuilder {
 
   constructor(
     protected readonly state: RequestState,
-    protected readonly queryConfig: QueryConfig
+    protected readonly queryConfig: QueryConfig,
+    protected readonly extensions?: QueryExtensions
   ) {}
 
   /**
    * Build the complete Elasticsearch query
+   * Automatically applies extensions if provided in constructor
    */
   build(): SearchRequest {
     this.setPagination(this.state.current, this.state.resultsPerPage);
@@ -37,6 +49,112 @@ export class QueryBuilder {
     this.setPostFilter(this.buildPostFilter());
     this.setQuery(this.buildQuery());
 
+    // Apply extensions if provided
+    if (this.extensions) {
+      this.applyExtensions(this.extensions);
+    }
+
+    return this.query;
+  }
+
+  /**
+   * Apply extensions to the query
+   */
+  protected applyExtensions(extensions: QueryExtensions): void {
+    if (extensions.query) {
+      this.query.query = extensions.query(this.query.query);
+    }
+    if (extensions.aggs) {
+      this.query.aggs = extensions.aggs(this.query.aggs);
+    }
+    if (extensions.postFilter) {
+      this.query.post_filter = extensions.postFilter(this.query.post_filter);
+    }
+    if (extensions.highlight) {
+      this.query.highlight = extensions.highlight(this.query.highlight);
+    }
+    if (extensions.sort) {
+      this.query.sort = extensions.sort(this.query.sort);
+    }
+    if (extensions.source) {
+      this.query._source = extensions.source(this.query._source);
+    }
+    if (extensions.request) {
+      this.query = extensions.request(this.query);
+    }
+  }
+
+  /**
+   * Extend the query with custom modifications
+   * Useful for adding custom filters, boosting, etc.
+   *
+   * @example
+   * const builder = new QueryBuilder(state, config);
+   * const query = builder.buildWithExtensions({
+   *   query: (existingQuery) => ({
+   *     ...existingQuery,
+   *     bool: {
+   *       ...existingQuery?.bool,
+   *       filter: [
+   *         ...(existingQuery?.bool?.filter || []),
+   *         { term: { status: 'active' } }
+   *       ]
+   *     }
+   *   })
+   * });
+   */
+  buildWithExtensions(extensions: {
+    query?: (query: SearchRequest["query"]) => SearchRequest["query"];
+    aggs?: (aggs: SearchRequest["aggs"]) => SearchRequest["aggs"];
+    postFilter?: (postFilter: SearchRequest["post_filter"]) => SearchRequest["post_filter"];
+    highlight?: (highlight: SearchRequest["highlight"]) => SearchRequest["highlight"];
+    sort?: (sort: SearchRequest["sort"]) => SearchRequest["sort"];
+    source?: (source: SearchRequest["_source"]) => SearchRequest["_source"];
+  }): SearchRequest {
+    // Build base query
+    const baseQuery = this.build();
+
+    // Apply extensions
+    if (extensions.query) {
+      baseQuery.query = extensions.query(baseQuery.query);
+    }
+    if (extensions.aggs) {
+      baseQuery.aggs = extensions.aggs(baseQuery.aggs);
+    }
+    if (extensions.postFilter) {
+      baseQuery.post_filter = extensions.postFilter(baseQuery.post_filter);
+    }
+    if (extensions.highlight) {
+      baseQuery.highlight = extensions.highlight(baseQuery.highlight);
+    }
+    if (extensions.sort) {
+      baseQuery.sort = extensions.sort(baseQuery.sort);
+    }
+    if (extensions.source) {
+      baseQuery._source = extensions.source(baseQuery._source);
+    }
+
+    return baseQuery;
+  }
+
+  /**
+   * Get the raw query object for manual modification
+   * Use this if you need full control over the query structure
+   *
+   * @example
+   * const builder = new QueryBuilder(state, config);
+   * const query = builder.build();
+   *
+   * // Manually modify the query
+   * query.query.bool.filter = [
+   *   ...(query.query.bool.filter || []),
+   *   { term: { status: 'active' } }
+   * ];
+   *
+   * // Use modified query
+   * const results = await client.search({ index: 'my-index', body: query });
+   */
+  getRawQuery(): SearchRequest {
     return this.query;
   }
 
@@ -331,14 +449,16 @@ export class QueryBuilder {
 export class MultiResultQueryBuilder extends QueryBuilder {
   constructor(
     protected readonly state: RequestState,
-    protected readonly queryConfig: MultiResultQueryConfig
+    protected readonly queryConfig: MultiResultQueryConfig,
+    extensions?: QueryExtensions
   ) {
-    super(state, queryConfig as QueryConfig);
+    super(state, queryConfig as QueryConfig, extensions);
   }
 
   /**
    * Build query with multiple result sets
    * Each result set is returned in a separate aggregation bucket
+   * Automatically applies extensions if provided in constructor
    */
   build(): SearchRequest {
     // Build base query without pagination
@@ -360,6 +480,11 @@ export class MultiResultQueryBuilder extends QueryBuilder {
 
     // Set size to 0 since we're getting results from aggregations
     this.query.size = 0;
+
+    // Apply extensions if provided
+    if (this.extensions) {
+      this.applyExtensions(this.extensions);
+    }
 
     return this.query;
   }

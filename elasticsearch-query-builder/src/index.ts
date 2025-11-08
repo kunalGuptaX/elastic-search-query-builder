@@ -7,6 +7,7 @@
  */
 
 export { QueryBuilder, MultiResultQueryBuilder } from "./QueryBuilder";
+export type { QueryExtensions } from "./QueryBuilder";
 export {
   transformFilter,
   transformFacet,
